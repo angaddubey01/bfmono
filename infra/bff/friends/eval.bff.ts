@@ -3,6 +3,15 @@
 import { register } from "infra/bff/bff.ts";
 import { getLogger } from "packages/logger/logger.ts";
 import { runEval } from "packages/bolt-foundry/evals/eval.ts";
+import startSpinner from "lib/terminalSpinner.ts";
+import {
+  formatNumber,
+  printCalibrationTable,
+  printConfigTable,
+  printDisagreements,
+  printResultsTable,
+  printSummaryTable,
+} from "infra/bff/printHelpers.ts";
 
 const logger = getLogger(import.meta);
 
@@ -45,18 +54,22 @@ export async function evalCommand(options: string[]): Promise<number> {
     args.model = "openai/gpt-4o";
   }
 
-  logger.info(`Running evaluation...`);
-  logger.info(`Input: ${args.inputFile}`);
-  logger.info(`Deck: ${args.deckFile}`);
-  logger.info(`Model: ${args.model}`);
+  logger.debug(`Starting evaluation`);
+  printConfigTable({
+    inputFile: args.inputFile,
+    deckFile: args.deckFile,
+    model: args.model,
+  });
 
   try {
-    // Run the evaluation
+    // Run the evaluation with a spinner
+    const stopSpinner = startSpinner("Evaluation finished");
     const results = await runEval({
       inputFile: args.inputFile,
       deckFile: args.deckFile,
       model: args.model,
     });
+    stopSpinner();
 
     // Output results
     if (args.outputFile) {
@@ -66,17 +79,7 @@ export async function evalCommand(options: string[]): Promise<number> {
       logger.info(`Results written to ${args.outputFile}`);
     } else {
       // Output to console
-      logger.info(`\nEvaluation Results (${results.length} samples):`);
-
-      // deno-lint-ignore no-console
-      console.table(
-        results.map((r) => ({
-          "Sample ID": r.id,
-          "Score": r.score,
-          "Latency (ms)": r.latencyInMs,
-          "Notes": r.output.notes || "",
-        })),
-      );
+      printResultsTable(results);
 
       // Summary statistics
       const scores = results.map((r) => r.score as number);
@@ -84,12 +87,10 @@ export async function evalCommand(options: string[]): Promise<number> {
       const avgLatency = results.reduce((a, b) => a + b.latencyInMs, 0) /
         results.length;
 
-      logger.info("\nSummary Statistics:");
-      // deno-lint-ignore no-console
-      console.table({
-        "Average Score": avgScore.toFixed(2),
-        "Average Latency (ms)": avgLatency.toFixed(0),
-        "Total Samples": results.length,
+      printSummaryTable({
+        averageScore: avgScore,
+        averageLatencyMs: avgLatency,
+        totalSamples: results.length,
       });
 
       // Calibration metrics if ground truth scores are present
@@ -98,8 +99,6 @@ export async function evalCommand(options: string[]): Promise<number> {
       );
 
       if (resultsWithGroundTruth.length > 0) {
-        logger.info("\nJudge Calibration Metrics:");
-
         // Calculate accuracy metrics
         let exactMatches = 0;
         let withinOne = 0;
@@ -114,22 +113,11 @@ export async function evalCommand(options: string[]): Promise<number> {
           totalError += diff;
         }
 
-        const exactAccuracy =
-          (exactMatches / resultsWithGroundTruth.length * 100).toFixed(1);
-        const withinOneAccuracy =
-          (withinOne / resultsWithGroundTruth.length * 100).toFixed(1);
-        const avgError = (totalError / resultsWithGroundTruth.length).toFixed(
-          2,
-        );
-
-        // deno-lint-ignore no-console
-        console.table({
-          "Exact Match Rate":
-            `${exactAccuracy}% (${exactMatches}/${resultsWithGroundTruth.length})`,
-          "Within ±1 Accuracy":
-            `${withinOneAccuracy}% (${withinOne}/${resultsWithGroundTruth.length})`,
-          "Average Absolute Error": avgError,
-          "Total Samples with Ground Truth": resultsWithGroundTruth.length,
+        printCalibrationTable({
+          exactMatches,
+          withinOne,
+          total: resultsWithGroundTruth.length,
+          averageAbsoluteError: totalError / resultsWithGroundTruth.length,
         });
 
         // Show disagreements
@@ -138,19 +126,12 @@ export async function evalCommand(options: string[]): Promise<number> {
         );
 
         if (disagreements.length > 0) {
-          logger.info("\nDisagreements:");
-          // deno-lint-ignore no-console
-          console.table(
-            disagreements.map((result) => {
-              const groundTruth = result.sampleMetadata
-                ?.groundTruthScore as number;
-              return {
-                "Sample ID": result.id,
-                "Judge Score": result.score,
-                "Ground Truth": groundTruth,
-                "Difference": result.score - groundTruth,
-              };
-            }),
+          printDisagreements(
+            disagreements.map((result) => ({
+              id: result.id,
+              judge: result.score,
+              truth: result.sampleMetadata?.groundTruthScore as number,
+            })),
           );
         }
       }
