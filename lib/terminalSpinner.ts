@@ -23,8 +23,27 @@ function spinner(isATTY: boolean, frames = moonFrames) {
 
 export default function startSpinner() {
   const isATTY = Deno.stdout.isTerminal();
+  if (isATTY) {
+    try {
+      Deno.stdout.write(new TextEncoder().encode("\u001b[?25l"));
+    } catch (_) {
+      // ignore
+    }
+  }
   const spinnerInterval = spinner(isATTY);
+  let stopped = false;
   return () => {
+    if (stopped) return;
+    stopped = true;
     clearInterval(spinnerInterval);
+    if (isATTY) {
+      try {
+        Deno.stdout.write(
+          new TextEncoder().encode("\r\x1b[K\u001b[?25h"),
+        );
+      } catch (_) {
+        // ignore
+      }
+    }
   };
 }
