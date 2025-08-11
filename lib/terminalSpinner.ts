@@ -1,30 +1,51 @@
 // backend only, idk how to represent that yet? #BOOTCAMPTASK l1
 const moonFrames = ["🌑", "🌒", "🌓", "🌔", "🌕", "🌖", "🌗", "🌘", "🌑"];
+
 function spinner(isATTY: boolean, frames = moonFrames) {
   let i = 0;
   const frameDuration = 80;
-  return setInterval(async () => {
+  let lastFormattedDuration = "0.0";
+  const interval = setInterval(async () => {
     const frame = frames[i++ % frames.length];
     const duration = (i * frameDuration) / 1000;
-    const formattedDuration = duration.toFixed(1);
+    lastFormattedDuration = duration.toFixed(1);
     if (isATTY) {
       try {
         await Deno.stdout.write(
-          new TextEncoder().encode(
-            `\r${frame} Elapsed: ${formattedDuration}s - `,
-          ),
+          new TextEncoder().encode(`\r${frame} Elapsed: ${lastFormattedDuration}s `),
         );
       } catch (_) {
-        // ignore
+        // ignore write errors on non-tty
       }
     }
   }, frameDuration);
+
+  return {
+    interval,
+    getLastDuration() {
+      return lastFormattedDuration;
+    },
+  };
 }
 
-export default function startSpinner() {
+export default function startSpinner(label?: string) {
   const isATTY = Deno.stdout.isTerminal();
-  const spinnerInterval = spinner(isATTY);
+  const { interval, getLastDuration } = spinner(isATTY);
+  let stopped = false;
   return () => {
-    clearInterval(spinnerInterval);
+    if (stopped) return;
+    stopped = true;
+    clearInterval(interval);
+    if (isATTY) {
+      try {
+        // Clear the current line and move cursor to start
+        const clearLine = "\r\x1b[2K";
+        const suffix = label ? `✅ ${label} in ${getLastDuration()}s` : "";
+        const msg = suffix ? `${clearLine}${suffix}\n` : `${clearLine}`;
+        Deno.stdout.writeSync(new TextEncoder().encode(msg));
+      } catch (_) {
+        // ignore cleanup errors
+      }
+    }
   };
 }
